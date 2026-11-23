@@ -6,6 +6,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{FilterType, resize};
 use image::{GrayImage, ImageBuffer, Luma, RgbImage, Rgba32FImage, RgbaImage};
 
+use crate::cli::Denoise;
 use crate::engine::check_interrupted;
 
 pub struct Input {
@@ -19,6 +20,54 @@ pub enum Output {
 }
 
 impl Input {
+    pub fn denoise(&mut self, strength: Denoise) -> Result<()> {
+        let (radius, color_threshold): (u32, u8) = match strength {
+            Denoise::Off => return Ok(()),
+            Denoise::Weak => (1, 24),
+            Denoise::Strong => (2, 48),
+        };
+        let (width, height) = self.rgb.dimensions();
+        let opacity = |x, y| {
+            self.alpha
+                .as_ref()
+                .map_or(255, |alpha| alpha.get_pixel(x, y)[0])
+        };
+        let mut filtered = RgbImage::new(width, height);
+        for (index, (x, y, output)) in filtered.enumerate_pixels_mut().enumerate() {
+            if index % 4096 == 0 {
+                check_interrupted()?;
+            }
+            if opacity(x, y) == 0 {
+                continue; // fill_transparent supplies this color before inference.
+            }
+            let center = self.rgb.get_pixel(x, y).0;
+            let mut sum = [0u32; 3];
+            let mut total_weight = 0;
+            // Give nearby colors more influence and exclude large changes in any channel.
+            for ny in y.saturating_sub(radius)..=y.saturating_add(radius).min(height - 1) {
+                for nx in x.saturating_sub(radius)..=x.saturating_add(radius).min(width - 1) {
+                    let neighbor = self.rgb.get_pixel(nx, ny).0;
+                    let distance = center[0]
+                        .abs_diff(neighbor[0])
+                        .max(center[1].abs_diff(neighbor[1]))
+                        .max(center[2].abs_diff(neighbor[2]));
+                    let color_weight = u32::from(color_threshold.saturating_sub(distance));
+                    let spatial_weight =
+                        (radius + 1 - x.abs_diff(nx)) * (radius + 1 - y.abs_diff(ny));
+                    let weight = color_weight * spatial_weight * u32::from(opacity(nx, ny));
+                    for (sum, channel) in sum.iter_mut().zip(neighbor) {
+                        *sum += weight * u32::from(channel);
+                    }
+                    total_weight += weight;
+                }
+            }
+            // The visible center always contributes a positive weight.
+            output.0 = sum.map(|channel| ((channel + total_weight / 2) / total_weight) as u8);
+        }
+        self.rgb = filtered;
+        Ok(())
+    }
+
     pub fn fill_transparent(&mut self) -> Result<()> {
         let Some(alpha) = &self.alpha else {
             return Ok(());
@@ -236,6 +285,47 @@ fn write_png(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denoise_strength_smooths_noise_and_preserves_high_contrast_edges() {
+        let noisy = ImageBuffer::from_fn(6, 5, |x, y| {
+            let value = match (x, y) {
+                (2, 2) => 112,
+                (0..=2, _) => 100,
+                _ => 200,
+            };
+            image::Rgb([value; 3])
+        });
+        let mut input = Input {
+            rgb: noisy.clone(),
+            alpha: None,
+        };
+        input.denoise(Denoise::Off).unwrap();
+        assert_eq!(input.rgb, noisy);
+        input.denoise(Denoise::Weak).unwrap();
+        let weak = input.rgb.get_pixel(2, 2)[0];
+        assert!((101..112).contains(&weak));
+        assert_eq!(input.rgb.get_pixel(3, 2).0, [200; 3]);
+
+        input.rgb = noisy;
+        input.denoise(Denoise::Strong).unwrap();
+        assert!((100..weak).contains(&input.rgb.get_pixel(2, 2)[0]));
+        assert_eq!(input.rgb.get_pixel(3, 2).0, [200; 3]);
+        assert_eq!(input.rgb.dimensions(), (6, 5));
+    }
+
+    #[test]
+    fn denoise_uses_alpha_as_coverage_and_keeps_it_for_output() {
+        let alpha = GrayImage::from_raw(3, 1, vec![0, 255, 1]).unwrap();
+        let mut input = Input {
+            rgb: RgbImage::from_raw(3, 1, vec![70, 70, 70, 100, 100, 100, 120, 120, 120]).unwrap(),
+            alpha: Some(alpha.clone()),
+        };
+        input.denoise(Denoise::Strong).unwrap();
+        input.fill_transparent().unwrap();
+        assert_eq!(input.alpha, Some(alpha));
+        assert!(input.rgb.pixels().all(|pixel| pixel.0 == [100; 3]));
+    }
 
     #[test]
     fn transparent_color_is_filled_and_rgba_is_rebuilt_without_chunks() {

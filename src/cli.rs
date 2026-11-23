@@ -29,6 +29,10 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t = Preset::General)]
     preset: Preset,
 
+    /// Noise reduction strength before upscaling
+    #[arg(long, value_enum, default_value = "off")]
+    denoise: Denoise,
+
     /// Inference tile size in input pixels (auto or an integer of at least 32)
     #[arg(long, default_value = "auto", value_parser = parse_tile)]
     tile: Tile,
@@ -81,6 +85,13 @@ impl fmt::Display for Preset {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Denoise {
+    Off,
+    Weak,
+    Strong,
+}
+
 #[derive(Clone, Copy)]
 pub enum Tile {
     Auto,
@@ -106,6 +117,7 @@ pub struct Options {
     pub output: Option<PathBuf>,
     pub scale: u32,
     pub preset: Preset,
+    pub denoise: Denoise,
     pub tile: Tile,
     pub quiet: bool,
 }
@@ -119,8 +131,34 @@ impl Cli {
             output: self.output,
             scale: self.scale,
             preset: self.preset,
+            denoise: self.denoise,
             tile: self.tile,
             quiet: self.quiet,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denoise_defaults_to_off_and_accepts_explicit_strengths() {
+        let default = Cli::try_parse_from(["upscale", "input.png"]).unwrap();
+        assert!(matches!(default.options().unwrap().denoise, Denoise::Off));
+
+        for value in ["off", "weak", "strong"] {
+            let cli = Cli::try_parse_from(["upscale", "input.png", "--denoise", value]).unwrap();
+            assert_eq!(
+                cli.options()
+                    .unwrap()
+                    .denoise
+                    .to_possible_value()
+                    .unwrap()
+                    .get_name(),
+                value
+            );
+        }
+        assert!(Cli::try_parse_from(["upscale", "input.png", "--denoise", "invalid"]).is_err());
     }
 }

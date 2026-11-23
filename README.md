@@ -22,12 +22,14 @@ tar -xzf upscale-0.1.0-macos-arm64.tar.gz
 ./upscale-macos-arm64/bin/upscale input.png
 ./upscale-macos-arm64/bin/upscale input.jpg -o output.png --scale 2
 ./upscale-macos-arm64/bin/upscale input.png -o output.png --preset anime --tile 128
+./upscale-macos-arm64/bin/upscale input.jpg -o output.png --denoise weak
 ./upscale-macos-arm64/bin/upscale ./inputs -o ./outputs --scale 3
 ./upscale-macos-arm64/bin/upscale models list
 ```
 
 - 既定値は `--scale 4 --preset general --tile auto`。2 倍・3 倍も 4 倍で推論し、Lanczos3 で指定寸法に縮小する。
 - `general` は写真や一般画像、`anime` はアニメやイラスト向け。どちらも既定の GPU を使用する。
+- `--denoise off|weak|strong` で高解像度化の前にかけるノイズ除去の強さを切り替える。既定は `off`（無効）。`weak` は細かな色むらを抑え、`strong` はより広い範囲を平滑化する。
 - `--tile auto` で Vulkan のメモリ不足を検出した場合、入力寸法に応じて 32px のタイルで最大 1 回再試行する。固定タイルでは指定値を維持する。
 - `-o` を省略すると、入力と同じディレクトリに元の拡張子のまま保存する。たとえば `sample.png` の 4 倍出力は `sample_x4.png` になり、同名の項目があれば `sample_x4(1).png`、`sample_x4(2).png` と空いている名前を探す。
 - ディレクトリ指定時は実行開始時に直下にある対象ファイルをファイル名順に処理する。同じディレクトリに保存した前回の出力も、再実行時の入力に含まれる。`-o` を指定した場合は PNG を出力し、既存出力との衝突を処理開始前に検査する。

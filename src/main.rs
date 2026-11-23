@@ -168,6 +168,7 @@ fn process(
         slot => slot.insert(Bundle::open().map_err(runtime_failure)?),
     };
     let result = (|| {
+        input.denoise(options.denoise)?;
         input.fill_transparent()?;
         let rgb = bundle
             .engine()
